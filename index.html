@@ -471,68 +471,27 @@
         highlightCircleEntity.ellipse.semiMinorAxis = rad;
       }
 
-      function styleTileFeatures(tile, mode, hex, alpha, landmark) {
-        const content = tile && tile.content;
-        if (!content || !content.featuresLength) return;
+      // 3Dモデルへの着色を無効化
+function styleTileFeatures(tile, mode, hex, alpha, landmark) {
 
-        const { r, g, b } = hexToRgb(hex);
-        const highlightColor = Cesium.Color.fromBytes(r, g, b, Math.round(Number(alpha) * 255));
-        const solidColor = Cesium.Color.fromBytes(r, g, b, Math.round(Number(alpha) * 255));
-        const radiusMeters = Math.max(10, Number(landmark.radius) || 30);
+    const content = tile && tile.content;
 
-        let tileLat = null;
-        let tileLon = null;
-        if (tile.boundingSphere && tile.boundingSphere.center) {
-          const carto = Cesium.Cartographic.fromCartesian(tile.boundingSphere.center);
-          tileLat = Cesium.Math.toDegrees(carto.latitude);
-          tileLon = Cesium.Math.toDegrees(carto.longitude);
+    if (!content || !content.featuresLength) {
+        return;
+    }
+
+    // すべての建物を元の色で表示
+    for (let i = 0; i < content.featuresLength; i++) {
+
+        const feature = content.getFeature(i);
+
+        if (!feature) {
+            continue;
         }
 
-        const isTileNearSpot = (tileLat !== null && tileLon !== null)
-          ? horizontalDistanceMeters(landmark.lat, landmark.lon, tileLat, tileLon) <= (radiusMeters + 120)
-          : true;
-
-        for (let i = 0; i < content.featuresLength; i++) {
-          const feature = content.getFeature(i);
-          if (!feature) continue;
-
-          if (mode === 'original') {
-            feature.color = Cesium.Color.WHITE;
-            continue;
-          }
-
-          if (mode === 'solid') {
-            feature.color = solidColor;
-            continue;
-          }
-
-          if (mode === 'spotOnly') {
-            if (!isTileNearSpot) {
-              feature.color = Cesium.Color.WHITE;
-              continue;
-            }
-            let fLat = tileLat;
-            let fLon = tileLon;
-            const pos = feature.getProperty && feature.getProperty('position');
-            if (Array.isArray(pos) && pos.length >= 3 && Cesium.defined(tile.computedTransform)) {
-              const worldPos = Cesium.Matrix4.multiplyByPoint(
-                tile.computedTransform,
-                new Cesium.Cartesian3(pos[0], pos[1], pos[2]),
-                new Cesium.Cartesian3()
-              );
-              const fCarto = Cesium.Cartographic.fromCartesian(worldPos);
-              fLat = Cesium.Math.toDegrees(fCarto.latitude);
-              fLon = Cesium.Math.toDegrees(fCarto.longitude);
-            }
-
-            const dist = (fLat !== null && fLon !== null)
-              ? horizontalDistanceMeters(landmark.lat, landmark.lon, fLat, fLon)
-              : Infinity;
-
-            feature.color = (dist <= radiusMeters) ? highlightColor : Cesium.Color.WHITE;
-          }
-        }
-      }
+        feature.color = Cesium.Color.WHITE;
+    }
+}
 
       function applyModelStyle(mode, hex, alpha, landmark) {
         tileset.style = undefined;
