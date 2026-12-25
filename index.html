@@ -3,12 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>卒業制作 3D都市モデル（21件ピン＆ラベル・クリック移動・パネル折りたたみ）</title>
+  <title>卒業制作 3D都市モデル（拡大連動の自動高さ調整）</title>
   <style>
     html, body, #cesiumContainer {
       width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
     }
-    /* 調整用パネルのデザイン */
     #controlPanel {
       position: absolute; top: 15px; left: 15px; z-index: 100;
       background: rgba(30, 30, 30, 0.92); color: white;
@@ -20,6 +19,7 @@
     }
     #controlPanel.collapsed {
       width: auto;
+      max-width: calc(100vw - 30px);
       max-height: none;
       padding: 10px 14px;
       overflow-y: visible;
@@ -28,16 +28,30 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       margin-bottom: 8px;
     }
     #controlPanel.collapsed .panel-header {
       margin-bottom: 0;
     }
+    .header-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
     .panel-title {
       font-size: 13px;
       font-weight: bold;
       color: #f8fafc;
+      white-space: nowrap;
+    }
+    #headerSpotName {
+      font-size: 11px;
+      color: #93c5fd;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     #togglePanelBtn {
       padding: 5px 10px;
@@ -48,6 +62,7 @@
       font-size: 12px;
       cursor: pointer;
       white-space: nowrap;
+      flex-shrink: 0;
     }
     #togglePanelBtn:hover {
       background: #475569;
@@ -80,7 +95,6 @@
       background: #0284c7;
       outline: 1px solid #bae6fd;
     }
-    /* 選択中スポットの情報カード */
     #spotCard {
       background: rgba(15, 23, 42, 0.85);
       border: 1px solid rgba(148, 163, 184, 0.25);
@@ -166,6 +180,18 @@
     .control-header {
       display: flex; justify-content: space-between; margin-bottom: 3px;
     }
+    .auto-height-bar {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+    }
+    .auto-height-meta {
+      font-size: 11px;
+      color: #93c5fd;
+      margin-top: 2px;
+    }
     input[type="range"] {
       width: 100%; height: 22px; cursor: pointer;
     }
@@ -177,7 +203,6 @@
       background: #2563eb;
     }
 
-    /* スマートフォン向けレスポンシブ調整 */
     @media (max-width: 600px) {
       #controlPanel {
         top: 10px;
@@ -194,6 +219,9 @@
       }
       .panel-title {
         font-size: 14px;
+      }
+      #headerSpotName {
+        font-size: 12px;
       }
       #togglePanelBtn {
         padding: 6px 12px;
@@ -249,20 +277,28 @@
       heading: 0
     }));
 
-    // 初期調整パラメータ（必要に応じて調整）
     const INITIAL_PARAMS = {
-      height: -91,   // 上下（m）
-      east: 0,       // 東西（m：+で東、-で西）
-      north: 0,      // 南北（m：+で北、-で南）
-      heading: 0     // 回転（deg：+で時計回り、-で反時計回り）
+      //261225 -91➡0➡-94.5➡-57.5
+      height: -57.5,
+      east: 0,
+      north: 0,
+      heading: 0
     };
 
-    // 初期着色設定
     const INITIAL_COLOR = {
-      mode: 'spotOnly', // 'spotOnly'（圏内モデルだけ着色） | 'original' | 'solid'
-      hex: '#f59e0b',   // 圏内モデルの強調色
-      alpha: 0.9,       // 着色時の不透明度
-      showRing: true    // 範囲リングを表示するか
+      mode: 'spotOnly',
+      hex: '#f59e0b',
+      alpha: 0.9,
+      showRing: true
+    };
+
+    // 拡大連動の自動高さ調整パラメータ
+    const AUTO_HEIGHT_CONFIG = {
+      //261225 true ➡ false
+      enabledByDefault: false,
+      referenceAltitudeMeters: 450, // この高度より低い（＝拡大している）ときに自動補正
+      maxZoomLiftMeters: 4.5,        // 最大拡大時の自動高さ補正量（m）
+      minAltitudeMeters: 25
     };
 
     const cesiumBase = [
@@ -290,7 +326,6 @@
       };
     }
 
-    // 2点間の水平距離（m）を簡易計算
     function horizontalDistanceMeters(lat1Deg, lon1Deg, lat2Deg, lon2Deg) {
       const avgLatRad = Cesium.Math.toRadians((lat1Deg + lat2Deg) * 0.5);
       const dLatM = (lat2Deg - lat1Deg) * 111000;
@@ -304,7 +339,6 @@
         "xyz", "seamlessphoto", "{z}", "{x}", "{y}.jpg"
       ].join("/");
 
-      // PLATEAU の tileset.json の URL
       const targetCityUrl = "https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/15206-bldg-lod1-texture-latest/tileset.json";
 
       const viewer = new Cesium.Viewer('cesiumContainer', {
@@ -320,19 +354,43 @@
         )
       });
 
+      //261225 追加部分
+      //地形を平たんな楕円体に固定
+      viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+      //地球表面との深度テストを無効化
+      viewer.scene.globe.depthTestAgainstTerrain = false;
+
       const controller = viewer.scene.screenSpaceCameraController;
-      controller.minimumZoomDistance = 5.0; // カメラが対象に近づける最小距離（m）
-      controller.zoomFactor = 2.0;          // ズーム速度（デフォルトは 5.0）
+      controller.minimumZoomDistance = 5.0;
+      controller.zoomFactor = 2.0;
 
       const tileset = await Cesium.Cesium3DTileset.fromUrl(targetCityUrl);
       viewer.scene.primitives.add(tileset);
       await tileset.readyPromise;
 
+      //261225 追加部分
+      //3Dモデルの基準位置を取得
+      const modelCenter = Cesium.Cartographic.fromCartesian(
+        tileset.boundingSphere.center
+      );
+      //モデルの基準高度
+      const modelHeight = modelCenter.height;
+      console.log("モデルの基準高度:",modelHeight);
+      //高さ補正値
+      const modelHeightOffset = -modelHeight;
+      console.log("高さ補正値:",modelHeightOffset);
+
       const stationLandmark = LANDMARKS.find((item) => item.name === '新発田駅') || LANDMARKS[0];
       let currentLandmark = stationLandmark;
       let pivotCenter = Cesium.Cartesian3.fromDegrees(stationLandmark.lon, stationLandmark.lat, 0);
+      
+      //261225 追加部分
+      //モデルの位置補正専用の固定基準点
+      const modelPivotCenter = Cesium.Cartesian3.fromDegrees(stationLandmark.lon,stationLandmark.lat,0);
 
-      // パネルの折りたたみ切り替え
+      let baseHeightMeters = INITIAL_PARAMS.height;
+      let lastAutoDeltaMeters = 0;
+
       const controlPanel = document.getElementById('controlPanel');
       const panelBody = document.getElementById('panelBody');
       const togglePanelBtn = document.getElementById('togglePanelBtn');
@@ -343,7 +401,6 @@
         togglePanelBtn.setAttribute('aria-expanded', String(!isCollapsed));
       });
 
-      // 21件すべての目印にピン＆名前ラベルを表示
       const landmarkEntityMap = new Map();
       LANDMARKS.forEach((landmark) => {
         const entity = viewer.entities.add({
@@ -389,7 +446,6 @@
         });
       }
 
-      // 選択スポットの半径（radius）と中心マーカーを表すエンティティ
       const highlightCircleEntity = viewer.entities.add({
         position: Cesium.Cartesian3.fromDegrees(stationLandmark.lon, stationLandmark.lat, 0),
         ellipse: {
@@ -415,7 +471,6 @@
         highlightCircleEntity.ellipse.semiMinorAxis = rad;
       }
 
-      // タイル内のフィーチャ色をリセットまたは着色する関数
       function styleTileFeatures(tile, mode, hex, alpha, landmark) {
         const content = tile && tile.content;
         if (!content || !content.featuresLength) return;
@@ -502,13 +557,16 @@
         );
       });
 
-      // スポット情報カード（名称・radius・image）を更新する関数
       function updateSpotCard(landmark) {
+        const headerSpotEl = document.getElementById('headerSpotName');
         const nameEl = document.getElementById('spotName');
         const radiusEl = document.getElementById('spotRadius');
         const imgEl = document.getElementById('spotImage');
         const fallbackEl = document.getElementById('spotImageFallback');
 
+        if (headerSpotEl) {
+          headerSpotEl.textContent = `選択中: ${landmark.name}`;
+        }
         nameEl.textContent = landmark.name;
         radiusEl.textContent = `半径（radius）: ${landmark.radius} m`;
 
@@ -558,8 +616,9 @@
       }
 
       function flyToPivotView(pitchDeg, rangeMeters, headingDeg = 0, duration = 0.6) {
+        const anchor = Cesium.Cartesian3.clone(pivotCenter);
         viewer.camera.flyToBoundingSphere(
-          new Cesium.BoundingSphere(pivotCenter, 1.0),
+          new Cesium.BoundingSphere(anchor, 1.0),
           {
             offset: new Cesium.HeadingPitchRange(
               Cesium.Math.toRadians(headingDeg),
@@ -571,12 +630,13 @@
         );
       }
 
-      // 着色コントロール要素
       const colorModeSelect = document.getElementById('colorModeSelect');
       const colorPicker = document.getElementById('colorPicker');
       const alphaSlider = document.getElementById('alphaSlider');
       const alphaVal = document.getElementById('alphaVal');
       const showRingCheckbox = document.getElementById('showRingCheckbox');
+      const autoHeightCheckbox = document.getElementById('autoHeightCheckbox');
+      const autoHeightMeta = document.getElementById('autoHeightMeta');
 
       function syncColorStyle() {
         alphaVal.textContent = Number(alphaSlider.value).toFixed(2);
@@ -590,24 +650,46 @@
         );
       }
 
-      function jumpToLandmark(landmark, duration = 0.7) {
-        currentLandmark = landmark;
-        pivotCenter = Cesium.Cartesian3.fromDegrees(landmark.lon, landmark.lat, 0);
-        updatePivotLabel(`基準（${landmark.name}）`);
-        updateSpotCard(landmark);
-        syncColorStyle();
-        flyToPivotView(landmark.pitch, landmark.range, landmark.heading, duration);
+      const controls = {
+        height: {
+          slider: document.getElementById('heightSlider'),
+          label: document.getElementById('heightVal')
+        },
+        east: {
+          slider: document.getElementById('eastSlider'),
+          label: document.getElementById('eastVal')
+        },
+        north: {
+          slider: document.getElementById('northSlider'),
+          label: document.getElementById('northVal')
+        },
+        heading: {
+          slider: document.getElementById('headingSlider'),
+          label: document.getElementById('headingVal')
+        }
+      };
+
+      // カメラ高度（拡大度）に応じて自動高さ補正量を計算
+      function computeAutoZoomDeltaMeters() {
+        if (!autoHeightCheckbox.checked) {
+          return 0;
+        }
+        const camHeight = viewer.camera.positionCartographic
+          ? Math.max(AUTO_HEIGHT_CONFIG.minAltitudeMeters, viewer.camera.positionCartographic.height)
+          : AUTO_HEIGHT_CONFIG.referenceAltitudeMeters;
+
+        if (camHeight >= AUTO_HEIGHT_CONFIG.referenceAltitudeMeters) {
+          return 0;
+        }
+        const ratio =
+          (AUTO_HEIGHT_CONFIG.referenceAltitudeMeters - camHeight) /
+          (AUTO_HEIGHT_CONFIG.referenceAltitudeMeters - AUTO_HEIGHT_CONFIG.minAltitudeMeters);
+        const clampedRatio = Math.max(0, Math.min(1, ratio));
+        return Number((clampedRatio * AUTO_HEIGHT_CONFIG.maxZoomLiftMeters).toFixed(1));
       }
 
-      // 地図上のピン・ラベルをクリックしたときにそのスポットへ移動
-      const clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-      clickHandler.setInputAction((movement) => {
-        const picked = viewer.scene.pick(movement.position);
-        if (picked && picked.id && picked.id.landmarkData) {
-          jumpToLandmark(picked.id.landmarkData, 0.7);
-        }
-      }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
-
+      //261225 関数丸ごと入れ替え
+      /*
       function updateTransform(params) {
         const east = Number(params.east);
         const north = Number(params.north);
@@ -630,8 +712,140 @@
         const step2 = Cesium.Matrix4.multiply(localTranslation, step1, new Cesium.Matrix4());
         tileset.modelMatrix = Cesium.Matrix4.multiply(fromOrigin, step2, new Cesium.Matrix4());
       }
+      */
+      function updateTransform(params) {
+        const east = Number(params.east);
+        const north = Number(params.north);
+        const height = Number(params.height);
+        const headingRad =
+          Cesium.Math.toRadians(Number(params.heading));
 
-      // 目印ボタンの動的生成
+        // 基準地点の座標系
+        const pivotEnu =
+          Cesium.Transforms.eastNorthUpToFixedFrame(
+            //261225 変更
+            modelPivotCenter
+            //pivotCenter
+          );
+
+        // 東西・南北・高さ方向の移動
+        const translation =
+          Cesium.Matrix4.fromTranslation(
+            new Cesium.Cartesian3(
+                east,
+                north,
+                height
+            )
+          );
+
+        // 回転
+        const rotation =
+          Cesium.Matrix4.fromRotation(
+            Cesium.Matrix3.fromRotationZ(
+                -headingRad
+            )
+          );
+
+        // 移動と回転を合成
+        const localTransform =
+          Cesium.Matrix4.multiply(
+            translation,
+            rotation,
+            new Cesium.Matrix4()
+          );
+
+        // 地球座標系へ変換
+        const inversePivot =
+          Cesium.Matrix4.inverse(
+            pivotEnu,
+            new Cesium.Matrix4()
+          );
+
+        const temp =
+          Cesium.Matrix4.multiply(
+            localTransform,
+            inversePivot,
+            new Cesium.Matrix4()
+          );
+
+        tileset.modelMatrix =
+          Cesium.Matrix4.multiply(
+            pivotEnu,
+            temp,
+            new Cesium.Matrix4()
+          );
+      }
+
+      function applyEffectiveHeight(syncSlider = false) {
+        const delta = computeAutoZoomDeltaMeters();
+        lastAutoDeltaMeters = delta;
+        const effectiveHeight = Number((baseHeightMeters + delta).toFixed(1));
+
+        controls.height.label.textContent = String(effectiveHeight);
+        if (syncSlider) {
+          controls.height.slider.value = String(effectiveHeight);
+        }
+
+        const camAlt = viewer.camera.positionCartographic
+          ? Math.round(viewer.camera.positionCartographic.height)
+          : 0;
+        autoHeightMeta.textContent = autoHeightCheckbox.checked
+          ? `自動補正: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}m（カメラ高度 ${camAlt}m）`
+          : '自動補正: OFF（固定高さ）';
+
+        updateTransform({
+          height: effectiveHeight,
+          east: controls.east.slider.value,
+          north: controls.north.slider.value,
+          heading: controls.heading.slider.value
+        });
+      }
+
+      function getCurrentParams() {
+        return {
+          height: Number((baseHeightMeters + lastAutoDeltaMeters).toFixed(1)),
+          east: controls.east.slider.value,
+          north: controls.north.slider.value,
+          heading: controls.heading.slider.value
+        };
+      }
+
+      function applyParamsToUI(params) {
+        baseHeightMeters = Number(params.height);
+        controls.east.slider.value = params.east;
+        controls.east.label.textContent = params.east;
+        controls.north.slider.value = params.north;
+        controls.north.label.textContent = params.north;
+        controls.heading.slider.value = params.heading;
+        controls.heading.label.textContent = params.heading;
+        applyEffectiveHeight(true);
+      }
+
+      function jumpToLandmark(landmark, duration = 0.7) {
+        currentLandmark = landmark;
+        pivotCenter = Cesium.Cartesian3.fromDegrees(landmark.lon, landmark.lat, 0);
+        updatePivotLabel(`基準（${landmark.name}）`);
+        updateSpotCard(landmark);
+        applyEffectiveHeight(false);
+        syncColorStyle();
+        flyToPivotView(landmark.pitch, landmark.range, landmark.heading, duration);
+      }
+
+      //261225 丸々コメントアウト
+      /*
+      viewer.camera.moveEnd.addEventListener(() => {
+        applyEffectiveHeight(false);
+      });
+      */
+
+      const clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+      clickHandler.setInputAction((movement) => {
+        const picked = viewer.scene.pick(movement.position);
+        if (picked && picked.id && picked.id.landmarkData) {
+          jumpToLandmark(picked.id.landmarkData, 0.7);
+        }
+      }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
       const landmarkGroup = document.getElementById('landmarkButtons');
       LANDMARKS.forEach((landmark) => {
         const btn = document.createElement('button');
@@ -651,42 +865,9 @@
       alphaSlider.addEventListener('input', syncColorStyle);
       showRingCheckbox.addEventListener('change', syncColorStyle);
 
-      // 位置・回転コントロール要素
-      const controls = {
-        height: {
-          slider: document.getElementById('heightSlider'),
-          label: document.getElementById('heightVal')
-        },
-        east: {
-          slider: document.getElementById('eastSlider'),
-          label: document.getElementById('eastVal')
-        },
-        north: {
-          slider: document.getElementById('northSlider'),
-          label: document.getElementById('northVal')
-        },
-        heading: {
-          slider: document.getElementById('headingSlider'),
-          label: document.getElementById('headingVal')
-        }
-      };
-
-      function getCurrentParams() {
-        return {
-          height: controls.height.slider.value,
-          east: controls.east.slider.value,
-          north: controls.north.slider.value,
-          heading: controls.heading.slider.value
-        };
-      }
-
-      function applyParamsToUI(params) {
-        Object.keys(params).forEach((key) => {
-          controls[key].slider.value = params[key];
-          controls[key].label.textContent = params[key];
-        });
-        updateTransform(params);
-      }
+      autoHeightCheckbox.addEventListener('change', () => {
+        applyEffectiveHeight(false);
+      });
 
       document.getElementById('topViewBtn').addEventListener('click', () => {
         flyToPivotView(-89.5, 450, 0);
@@ -696,15 +877,32 @@
         flyToPivotView(-35, 500, -25);
       });
 
-      document.getElementById('setCenterBtn').addEventListener('click', () => {
-        setPivotToScreenCenter();
-        updateTransform(getCurrentParams());
+      //261225 追加部分
+      document.getElementById('heightViewBtn').addEventListener('click',()=>{
+        flyToPivotView(-15,250,0,0.6);
       });
 
-      Object.keys(controls).forEach((key) => {
+      document.getElementById('setCenterBtn').addEventListener('click', () => {
+        setPivotToScreenCenter();
+        applyEffectiveHeight(false);
+      });
+
+      controls.height.slider.addEventListener('input', () => {
+        const sliderVal = Number(controls.height.slider.value);
+        baseHeightMeters = Number((sliderVal - lastAutoDeltaMeters).toFixed(1));
+        controls.height.label.textContent = String(sliderVal);
+        updateTransform({
+          height: sliderVal,
+          east: controls.east.slider.value,
+          north: controls.north.slider.value,
+          heading: controls.heading.slider.value
+        });
+      });
+
+      ['east', 'north', 'heading'].forEach((key) => {
         controls[key].slider.addEventListener('input', () => {
           const current = getCurrentParams();
-          controls[key].label.textContent = current[key];
+          controls[key].label.textContent = controls[key].slider.value;
           updateTransform(current);
         });
       });
@@ -714,15 +912,16 @@
         colorPicker.value = INITIAL_COLOR.hex;
         alphaSlider.value = INITIAL_COLOR.alpha;
         showRingCheckbox.checked = INITIAL_COLOR.showRing;
+        autoHeightCheckbox.checked = AUTO_HEIGHT_CONFIG.enabledByDefault;
         applyParamsToUI(INITIAL_PARAMS);
         jumpToLandmark(stationLandmark, 0.6);
       });
 
-      // 初期反映
       colorModeSelect.value = INITIAL_COLOR.mode;
       colorPicker.value = INITIAL_COLOR.hex;
       alphaSlider.value = INITIAL_COLOR.alpha;
       showRingCheckbox.checked = INITIAL_COLOR.showRing;
+      autoHeightCheckbox.checked = AUTO_HEIGHT_CONFIG.enabledByDefault;
       applyParamsToUI(INITIAL_PARAMS);
       jumpToLandmark(stationLandmark, 0);
     }
@@ -731,7 +930,10 @@
 <body>
   <div id="controlPanel">
     <div class="panel-header">
-      <span class="panel-title">操作・調整パネル</span>
+      <div class="header-left">
+        <span class="panel-title">操作・調整パネル</span>
+        <span id="headerSpotName">選択中: 新発田駅</span>
+      </div>
       <button type="button" id="togglePanelBtn" aria-expanded="true">折りたたむ</button>
     </div>
     <div id="panelBody">
@@ -775,12 +977,21 @@
       <div class="btn-group">
         <button type="button" id="topViewBtn" class="sub-btn">真上視点</button>
         <button type="button" id="obliqueViewBtn" class="sub-btn">斜め視点</button>
+        <button type="button" id="heightViewBtn" class="sub-btn">高さ調整視点</button>
+      </div>
+
+      <div class="auto-height-bar">
+        <label class="check-row" style="margin-bottom: 2px;">
+          <input type="checkbox" id="autoHeightCheckbox" checked>
+          <span>拡大に合わせて高さを自動調整</span>
+        </label>
+        <div id="autoHeightMeta" class="auto-height-meta">自動補正: +0.0m（カメラ高度 0m）</div>
       </div>
 
       <div class="control-row">
         <div class="control-header">
-          <span>高さ調整</span>
-          <span><strong id="heightVal">-91</strong> m</span>
+          <span>高さ調整（基準 -57.5m）</span>
+          <span><strong id="heightVal">-57.5</strong> m</span>
         </div>
         <input type="range" id="heightSlider" min="-150" max="50" step="0.5" value="-91">
       </div>
