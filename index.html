@@ -265,6 +265,7 @@
       { "name": "kiju cafe", "lat": 37.951934271597835, "lng": 139.3268653474822, "radius": 10, "image": "kijucafe.png" }
     ];
 
+    //上の配列の情報をもとに新しい配列を作る(カメラ関連)
     const LANDMARKS = RAW_LANDMARKS.map((item, idx) => ({
       id: `landmark_${idx}`,
       name: item.name,
@@ -277,6 +278,7 @@
       heading: 0
     }));
 
+    //3Dモデルの初期位置設定
     const INITIAL_PARAMS = {
       //261225 -91➡0➡-94.5➡-57.5
       height: -57.5,
@@ -285,6 +287,7 @@
       heading: 0
     };
 
+    //3Dモデルの色と表示範囲の初期設定
     const INITIAL_COLOR = {
       mode: 'spotOnly',
       hex: '#f59e0b',
@@ -339,8 +342,10 @@
         "xyz", "seamlessphoto", "{z}", "{x}", "{y}.jpg"
       ].join("/");
 
+      //3Dモデルの読み込み
       const targetCityUrl = "https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/15206-bldg-lod1-texture-latest/tileset.json";
 
+      //地図の作成(国土地理院も航空写真を使用)
       const viewer = new Cesium.Viewer('cesiumContainer', {
         baseLayerPicker: false,
         geocoder: false,
@@ -406,6 +411,7 @@
         const entity = viewer.entities.add({
           landmarkData: landmark,
           position: Cesium.Cartesian3.fromDegrees(landmark.lon, landmark.lat, 5),
+          //地図上の青いピンの設定
           point: {
             pixelSize: 9,
             color: Cesium.Color.DODGERBLUE,
@@ -414,6 +420,7 @@
             heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
             disableDepthTestDistance: Number.POSITIVE_INFINITY
           },
+          //ピンのラベル　スポット名称の表示
           label: {
             text: landmark.name,
             font: '12px sans-serif',
@@ -432,6 +439,7 @@
         landmarkEntityMap.set(landmark.id, entity);
       });
 
+      //ピン選択時の表示差異
       function updateLandmarkPins(selectedLandmark, hex) {
         const { r, g, b } = hexToRgb(hex);
         const activeColor = Cesium.Color.fromBytes(r, g, b, 255);
