@@ -1,3 +1,11 @@
+<!--
+本制作ではCesiumJSを使用して新発田市の3Dモデルをwebブラウザ上に表示させるシステムを開発
+背景地図には国土地理院の航空写真を使用、PLATEAU関連の3DTilesデータを読み込むことで市内の建物を立体的に表示している
+モデルの位置調整機能には東西方向、南北方向、高さ、水平方向の回転がある
+位置調整には東、北、上の３方向を基準とするENU座標系を使用
+カメラの高度に応じてモデルの高さを自動調整する機能を設けた
+カメラ高度が基準高度の450mを下回った時点で補正を開始し、地表に近づくほど補正量が増加する。最大補正量は4.5m
+-->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -454,6 +462,7 @@
         });
       }
 
+      //ピン選択時の範囲円設定
       const highlightCircleEntity = viewer.entities.add({
         position: Cesium.Cartesian3.fromDegrees(stationLandmark.lon, stationLandmark.lat, 0),
         ellipse: {
@@ -480,26 +489,20 @@
       }
 
       // 3Dモデルへの着色を無効化
-function styleTileFeatures(tile, mode, hex, alpha, landmark) {
-
-    const content = tile && tile.content;
-
-    if (!content || !content.featuresLength) {
-        return;
-    }
-
-    // すべての建物を元の色で表示
-    for (let i = 0; i < content.featuresLength; i++) {
-
+    function styleTileFeatures(tile, mode, hex, alpha, landmark) {
+      const content = tile && tile.content;
+      if (!content || !content.featuresLength) {
+          return;
+      }
+      // すべての建物を元の色で表示
+      for (let i = 0; i < content.featuresLength; i++) {
         const feature = content.getFeature(i);
-
         if (!feature) {
             continue;
         }
-
         feature.color = Cesium.Color.WHITE;
+      }
     }
-}
 
       function applyModelStyle(mode, hex, alpha, landmark) {
         tileset.style = undefined;
@@ -641,10 +644,13 @@ function styleTileFeatures(tile, mode, hex, alpha, landmark) {
         if (!autoHeightCheckbox.checked) {
           return 0;
         }
+        //カメラの高度を取得
+        //➡カメラが地面に近づくほどモデルの高さを上方向に補正
         const camHeight = viewer.camera.positionCartographic
           ? Math.max(AUTO_HEIGHT_CONFIG.minAltitudeMeters, viewer.camera.positionCartographic.height)
           : AUTO_HEIGHT_CONFIG.referenceAltitudeMeters;
 
+        //基準高度との比較(450m未満になったときに補正が始まる)
         if (camHeight >= AUTO_HEIGHT_CONFIG.referenceAltitudeMeters) {
           return 0;
         }
@@ -654,32 +660,8 @@ function styleTileFeatures(tile, mode, hex, alpha, landmark) {
         const clampedRatio = Math.max(0, Math.min(1, ratio));
         return Number((clampedRatio * AUTO_HEIGHT_CONFIG.maxZoomLiftMeters).toFixed(1));
       }
-
-      //261225 関数丸ごと入れ替え
-      /*
-      function updateTransform(params) {
-        const east = Number(params.east);
-        const north = Number(params.north);
-        const height = Number(params.height);
-        const headingRad = Cesium.Math.toRadians(Number(params.heading));
-
-        const pivotEnu = Cesium.Transforms.eastNorthUpToFixedFrame(pivotCenter);
-        const invPivotEnu = Cesium.Matrix4.inverse(pivotEnu, new Cesium.Matrix4());
-
-        const toOrigin = invPivotEnu;
-        const localRotation = Cesium.Matrix4.fromRotation(
-          Cesium.Matrix3.fromRotationZ(-headingRad)
-        );
-        const localTranslation = Cesium.Matrix4.fromTranslation(
-          new Cesium.Cartesian3(east, north, height)
-        );
-        const fromOrigin = pivotEnu;
-
-        const step1 = Cesium.Matrix4.multiply(localRotation, toOrigin, new Cesium.Matrix4());
-        const step2 = Cesium.Matrix4.multiply(localTranslation, step1, new Cesium.Matrix4());
-        tileset.modelMatrix = Cesium.Matrix4.multiply(fromOrigin, step2, new Cesium.Matrix4());
-      }
-      */
+      
+      //3Dモデルの位置と回転
       function updateTransform(params) {
         const east = Number(params.east);
         const north = Number(params.north);
@@ -788,6 +770,7 @@ function styleTileFeatures(tile, mode, hex, alpha, landmark) {
         applyEffectiveHeight(true);
       }
 
+      //ピン選択時の動作
       function jumpToLandmark(landmark, duration = 0.7) {
         currentLandmark = landmark;
         pivotCenter = Cesium.Cartesian3.fromDegrees(landmark.lon, landmark.lat, 0);
@@ -797,13 +780,6 @@ function styleTileFeatures(tile, mode, hex, alpha, landmark) {
         syncColorStyle();
         flyToPivotView(landmark.pitch, landmark.range, landmark.heading, duration);
       }
-
-      //261225 丸々コメントアウト
-      /*
-      viewer.camera.moveEnd.addEventListener(() => {
-        applyEffectiveHeight(false);
-      });
-      */
 
       const clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
       clickHandler.setInputAction((movement) => {
@@ -854,6 +830,8 @@ function styleTileFeatures(tile, mode, hex, alpha, landmark) {
         applyEffectiveHeight(false);
       });
 
+      //コントロールパネルの動作
+      //高さ調整
       controls.height.slider.addEventListener('input', () => {
         const sliderVal = Number(controls.height.slider.value);
         baseHeightMeters = Number((sliderVal - lastAutoDeltaMeters).toFixed(1));
